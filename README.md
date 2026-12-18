@@ -25,6 +25,18 @@ ln -s handbook "$work/source/current"
 ./vaultsill restore --vault "$work/vault" --scratch "$work" monday
 ```
 
+## Compare two captures
+
+After the first capture, change a file in the sample directory and capture it again.
+
+```sh
+printf 'Updated handbook\n' > "$work/source/handbook"
+./vaultsill capture --vault "$work/vault" --source "$work/source" tuesday
+./vaultsill diff --vault "$work/vault" monday tuesday
+```
+
+The JSON array includes only changed paths, sorted by path. Added entries have only `after`, removed entries only `before`. Changes to file digests, sizes, kinds, modes or link targets include both entries. Equal manifests produce `[]`. This reads and validates both manifests without reading content objects. Run `audit` to check their bytes.
+
 An ordinary audit reports `plan-ready` when the manifest and its dependency bytes pass. An audit with `--rehearse` reports `restore-verified` only after reading back file hashes, ordinary permissions, tree membership, and link targets. A rehearsal discards its private scratch tree. A restore prints the path of the newly created directory after verification.
 
 ```json

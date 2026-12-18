@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,6 +27,10 @@ func TestCaptureAuditSharedObjectAndRestore(t *testing.T) {
 	write := func(name, body string, mode os.FileMode) {
 		t.Helper()
 		if err := os.WriteFile(filepath.Join(source, name), []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+		// Make the mode under test independent of the process umask.
+		if err := os.Chmod(filepath.Join(source, name), mode); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -166,5 +171,50 @@ func TestRejectsSharedScratchParent(t *testing.T) {
 	}
 	if _, err := (Vault{}).restore(Snapshot{Version: 1, ID: "test", Entries: []Entry{}}, dir, true); err == nil {
 		t.Fatal("used replaceable scratch directory")
+	}
+}
+
+func TestDiffSnapshots(t *testing.T) {
+	root := t.TempDir()
+	vault := filepath.Join(root, "vault")
+	src := t.TempDir()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(initVault(vault))
+	v, err := openVault(vault)
+	must(err)
+	defer v.close()
+	file := func(name string) string { return filepath.Join(src, name) }
+	for _, name := range []string{"remove", "content", "mode", "same"} {
+		must(os.WriteFile(file(name), []byte("a"), 0600))
+	}
+	must(v.capture(src, vault, "old"))
+	must(os.Rename(file("remove"), file("add")))
+	must(os.WriteFile(file("content"), []byte("b"), 0600))
+	must(os.Chmod(file("mode"), 0640))
+	must(v.capture(src, vault, "new"))
+	compare := func(id string, want int) []snapshotChange {
+		var out, diag bytes.Buffer
+		code := run([]string{"diff", "--vault", vault, "old", id}, &out, &diag)
+		if code != want || code != 0 && out.Len() != 0 {
+			t.Fatalf("%d %s %s", code, out.String(), diag.String())
+		}
+		var rows []snapshotChange
+		if code == 0 {
+			must(json.Unmarshal(out.Bytes(), &rows))
+		}
+		return rows
+	}
+	compare("absent", 2)
+	if rows := compare("old", 0); rows == nil || len(rows) != 0 {
+		t.Fatal(rows)
+	}
+	rows := compare("new", 0)
+	if len(rows) != 4 || rows[0].Before != nil || rows[0].After.Path != "add" || rows[1].Before.Digest == rows[1].After.Digest || *rows[2].Before.Mode == *rows[2].After.Mode || rows[3].After != nil || rows[3].Before.Path != "remove" {
+		t.Fatal(rows)
 	}
 }

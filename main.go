@@ -15,6 +15,7 @@ func usage(w io.Writer) {
 
   vaultsill init VAULT
   vaultsill capture --vault VAULT --source DIRECTORY SNAPSHOT
+  vaultsill diff --vault VAULT BEFORE AFTER
   vaultsill audit --vault VAULT [--rehearse] [--scratch DIRECTORY] [SNAPSHOT]
   vaultsill restore --vault VAULT [--scratch DIRECTORY] SNAPSHOT
   vaultsill version
@@ -39,7 +40,7 @@ func run(args []string, out, diagnostics io.Writer) int {
 		}
 		return 0
 	}
-	if command != "capture" && command != "audit" && command != "restore" {
+	if command != "diff" && command != "capture" && command != "audit" && command != "restore" {
 		usage(diagnostics)
 		return 2
 	}
@@ -51,7 +52,7 @@ func run(args []string, out, diagnostics io.Writer) int {
 	var rehearse bool
 	if command == "capture" {
 		flags.StringVar(&source, "source", "", "settled directory to capture")
-	} else {
+	} else if command != "diff" {
 		flags.StringVar(&scratch, "scratch", "", "parent for new isolated directories")
 		if command == "audit" {
 			flags.BoolVar(&rehearse, "rehearse", false, "materialize and check each eligible snapshot")
@@ -63,7 +64,11 @@ func run(args []string, out, diagnostics io.Writer) int {
 		}
 		return 2
 	}
-	if *location == "" || flags.NArg() > 1 || command != "audit" && flags.NArg() != 1 || command == "capture" && source == "" {
+	want := 1
+	if command == "diff" {
+		want = 2
+	}
+	if *location == "" || (flags.NArg() != want && !(command == "audit" && flags.NArg() == 0)) || command == "capture" && source == "" {
 		usage(diagnostics)
 		return 2
 	}
@@ -73,6 +78,18 @@ func run(args []string, out, diagnostics io.Writer) int {
 	}
 	defer v.close()
 	switch command {
+	case "diff":
+		before, err := v.load(flags.Arg(0))
+		if err != nil {
+			return fail(err)
+		}
+		after, err := v.load(flags.Arg(1))
+		if err != nil {
+			return fail(err)
+		}
+		if err := json.NewEncoder(out).Encode(diffSnapshots(before, after)); err != nil {
+			return fail(err)
+		}
 	case "capture":
 		if err := v.capture(source, *location, flags.Arg(0)); err != nil {
 			return fail(err)
